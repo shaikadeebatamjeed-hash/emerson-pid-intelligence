@@ -18,9 +18,9 @@ from .isa import normalize_tag, parse_isa_tag
 
 _engine = None
 
-EQUIPMENT_LIKE = re.compile(r"^(\d{2,4}-)?[A-Z]{2,4}-\d{2,5}[A-Z]?$")
+EQUIPMENT_LIKE = re.compile(r"^(\d{2,4}-)?[A-Z]{1,4}-\d{2,5}(?:[.,]\d{1,4})?[A-Z]?$")
 _LETTERS = re.compile(r"^[A-Z]{1,5}$")
-_DIGITS = re.compile(r"^\d{2,5}[A-Z]?$")
+_DIGITS = re.compile(r"^\d{2,5}(?:[.,]\d{1,4})?[A-Z]?$")
 
 
 def available() -> bool:
