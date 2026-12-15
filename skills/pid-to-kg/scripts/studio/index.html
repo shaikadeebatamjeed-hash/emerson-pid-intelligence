@@ -211,9 +211,10 @@
       position: absolute; top: 12px; left: 12px; display: flex; gap: 6px; z-index: 5;
     }
     .hud-pill {
-      background: rgba(16, 22, 36, 0.9); backdrop-filter: blur(8px);
+      background: var(--bg-panel); backdrop-filter: blur(8px);
       border: 1px solid var(--border); border-radius: 7px; padding: 5px 9px;
-      display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted);
+      display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
     }
     .canvas-controls {
       position: absolute; bottom: 14px; right: 14px; display: flex; gap: 6px; z-index: 5;
@@ -255,10 +256,10 @@
 
     pre.md-view {
       white-space: pre-wrap; font-family: var(--mono); font-size: 11px; line-height: 1.55;
-      color: #cbd5e1; background: var(--bg-app); border: 1px solid var(--border);
+      color: var(--text); background: var(--bg-app); border: 1px solid var(--border);
       border-radius: 8px; padding: 10px;
     }
-    .md-rich { font-size: 12px; line-height: 1.55; color: #cbd5e1; }
+    .md-rich { font-size: 12px; line-height: 1.55; color: var(--text); }
     .md-rich h1, .md-rich h2, .md-rich h3 {
       color: var(--text); font-weight: 700; margin: 12px 0 6px;
       border-bottom: 1px solid var(--border); padding-bottom: 4px;
@@ -267,11 +268,11 @@
     .md-rich h2 { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--accent); }
     .md-rich h3 { font-size: 12px; border-bottom: none; }
     .md-rich p { margin: 6px 0; color: var(--text-muted); }
-    .md-rich ul { margin: 4px 0 8px 16px; padding: 0; }
+    .md-rich ul { margin: 4px 0 8px 16px; padding: 0; color: var(--text); }
     .md-rich li { margin-bottom: 4px; }
     .md-rich code {
       font-family: var(--mono); font-size: 11px; background: var(--bg-elevated);
-      border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; color: #7dd3fc;
+      border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; color: var(--accent);
     }
     .rich-table-wrap { overflow-x: auto; margin: 8px 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-app); }
     .rich-table { width: 100%; border-collapse: collapse; font-size: 11px; }
@@ -290,6 +291,11 @@
     .sev-error { background: rgba(239,68,68,0.18); color: #f87171; border: 1px solid rgba(239,68,68,0.4); }
     .sev-warning { background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4); }
     .sev-info { background: rgba(56,189,248,0.15); color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); }
+    :root[data-theme="light"] .sev-error { color: #b91c1c; background: rgba(239,68,68,0.12); }
+    :root[data-theme="light"] .sev-warning { color: #b45309; background: rgba(245,158,11,0.14); }
+    :root[data-theme="light"] .sev-info { color: #0369a1; background: rgba(2,132,199,0.12); }
+    :root[data-theme="light"] .badge { color: #15803d; background: rgba(34,197,94,0.14); }
+    :root[data-theme="light"] .qa-verify-btn.verified { color: #15803d; }
     .path-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; }
     .path-node {
       padding: 4px 8px; border-radius: 6px; background: var(--bg-elevated); border: 1px solid var(--border);
@@ -311,6 +317,41 @@
     }
     tr.qa-row-verified td { opacity: 0.52; }
     tr.qa-row-verified td:last-child { opacity: 1; }
+    .queue-panel {
+      position: absolute; top: 52px; right: 14px; width: 320px; max-height: 320px; overflow-y: auto;
+      background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: 10px;
+      padding: 10px; z-index: 20; box-shadow: 0 16px 40px rgba(0,0,0,0.45); display: none;
+    }
+    .queue-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 8px; border-radius: 6px; background: var(--bg-elevated); border: 1px solid var(--border);
+      margin-bottom: 6px; font-size: 11.5px;
+    }
+    .queue-item.done { cursor: pointer; border-color: rgba(34,197,94,0.35); }
+    .queue-item.done:hover { border-color: var(--accent); }
+    .queue-spin {
+      display: inline-block; width: 12px; height: 12px; border: 2px solid rgba(56,189,248,0.3);
+      border-top-color: #38bdf8; border-radius: 50%; animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .proj-tabbar {
+      position: absolute; top: 0; left: 0; right: 0; height: 34px; z-index: 8;
+      display: flex; align-items: center; gap: 4px; padding: 0 8px;
+      background: var(--bg-panel); border-bottom: 1px solid var(--border);
+      overflow-x: auto; scrollbar-width: thin;
+    }
+    .proj-tab {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+      border-radius: 6px; background: var(--bg-elevated); border: 1px solid var(--border);
+      font-size: 11.5px; color: var(--text-muted); cursor: pointer; white-space: nowrap; max-width: 210px;
+    }
+    .proj-tab.active {
+      background: var(--accent-soft); border-color: var(--accent); color: var(--text); font-weight: 600;
+    }
+    .proj-tab-lbl { overflow: hidden; text-overflow: ellipsis; }
+    .proj-tab-close { font-size: 11px; opacity: 0.65; padding: 0 2px; border-radius: 3px; }
+    .proj-tab-close:hover { opacity: 1; color: #f87171; }
+    .canvas-hud { top: 44px !important; }
 
     /* Modal for DXF Upload */
     .modal-backdrop {
@@ -342,10 +383,12 @@
     <div class="toolbar-group">
       <select id="projectSelect" title="Active Plant Project"></select>
       <button id="btnDeleteProject" type="button" title="Delete selected project" style="color: var(--danger);">Delete</button>
+      <button id="btnClearProjects" type="button" title="Clear all projects from list" style="color: var(--danger);">Clear All</button>
       <span id="tokenBadge" class="badge" style="display:none;">0 VISION TOKENS</span>
       <button id="btnEditMode" title="Toggle Graph Edit Mode">✎ Edit Graph</button>
       <button id="btnOpenDiff" title="Compare Two P&amp;ID Revisions (MOC Diff)">⇄ MOC Diff</button>
       <button class="btn-primary" id="btnOpenUpload">+ Import P&amp;ID</button>
+      <button id="btnQueue" style="display:none;" title="View Background Ingestion Queue">⟳ Queue</button>
       <button id="btnLoadSample">Load Sample DXF</button>
       <select id="exportSelect" title="Export Knowledge Graph">
         <option value="">Export ▾</option>
@@ -432,13 +475,18 @@
 
     <!-- Center CAD Graph Viewport -->
     <section class="canvas-wrap">
+      <div class="proj-tabbar" id="projTabBar">
+        <div id="projTabs" style="display:flex;align-items:center;gap:4px;"></div>
+        <button id="btnNewTab" title="Open another project in a new tab" style="padding:2px 8px;font-size:12px;">+</button>
+      </div>
       <div class="canvas-hud">
         <div class="hud-pill" id="hudPlant">No project loaded</div>
         <div class="hud-pill">
           Layout:
           <select id="layoutMode" style="padding:2px 6px; font-size:11px;">
             <option value="spatial">CAD Coordinates</option>
-            <option value="flow">Auto Flow Grid</option>
+            <option value="topo">Topological Flow</option>
+            <option value="flow">Grouped by Type</option>
           </select>
         </div>
         <div class="hud-pill" id="editHud" style="display:none; border-color:var(--accent);">
@@ -453,6 +501,14 @@
           </select>
           <span id="connectHint" style="color:#38bdf8; font-size:11px; display:none;"></span>
         </div>
+      </div>
+
+      <div class="queue-panel" id="queuePanel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <strong style="font-size:12px;">Ingestion Queue</strong>
+          <button class="btn-ghost" style="padding:2px 6px;font-size:11px;" onclick="$('queuePanel').style.display='none'">✕</button>
+        </div>
+        <div id="queueList"></div>
       </div>
 
       <svg id="graphSvg">
@@ -669,6 +725,8 @@
       editMode: false,
       connectMode: false,
       connectSourceId: null,
+      tabs: [],
+      activeTabId: null,
     };
 
     const $ = (id) => document.getElementById(id);
@@ -680,8 +738,95 @@
       return data;
     }
 
-    async function refreshProjects(selectId) {
+    let _tabSeq = 1;
+    function _saveActiveTabState() {
+      const tab = state.tabs.find((t) => t.tabId === state.activeTabId);
+      if (!tab) return;
+      tab.selectedNodeId = state.selectedNodeId;
+      tab.transform = { ...state.transform };
+      tab.visibleTypes = new Set(state.visibleTypes);
+      tab.layoutMode = $("layoutMode").value;
+    }
+
+    function renderProjectTabs() {
+      const el = $("projTabs");
+      if (!el) return;
+      el.innerHTML = state.tabs.map((t) => {
+        const active = t.tabId === state.activeTabId ? " active" : "";
+        return `<div class="proj-tab${active}" onclick="switchTab('${t.tabId}')" title="${_escHtml(t.projectName)}">
+          <span class="proj-tab-lbl">${_escHtml(t.projectName)}</span>
+          <span class="proj-tab-close" onclick="event.stopPropagation();closeTab('${t.tabId}')" title="Close tab">✕</span>
+        </div>`;
+      }).join("");
+    }
+
+    async function openProjectInTab(projectId, projectName, forceNewTab = false) {
+      if (!projectId) return;
+      _saveActiveTabState();
+      if (!forceNewTab) {
+        const existing = state.tabs.find((t) => t.projectId === projectId);
+        if (existing) {
+          await switchTab(existing.tabId);
+          return;
+        }
+      }
+      const tabId = `tab_${_tabSeq++}`;
+      state.tabs.push({
+        tabId,
+        projectId,
+        projectName: projectName || projectId,
+        selectedNodeId: null,
+        transform: null,
+        visibleTypes: new Set(Object.keys(TYPE_META)),
+        layoutMode: "spatial",
+      });
+      state.activeTabId = tabId;
+      $("projectSelect").value = projectId;
+      await loadProject(projectId);
+      renderProjectTabs();
+    }
+
+    async function switchTab(tabId) {
+      if (tabId === state.activeTabId) return;
+      _saveActiveTabState();
+      const tab = state.tabs.find((t) => t.tabId === tabId);
+      if (!tab) return;
+      state.activeTabId = tabId;
+      $("projectSelect").value = tab.projectId;
+      $("layoutMode").value = tab.layoutMode || "spatial";
+      state.visibleTypes = new Set(tab.visibleTypes || Object.keys(TYPE_META));
+      await loadProject(tab.projectId);
+      if (tab.transform) {
+        state.transform = { ...tab.transform };
+        applyTransform();
+      }
+      if (tab.selectedNodeId) selectNode(tab.selectedNodeId);
+      renderProjectTabs();
+    }
+
+    async function closeTab(tabId) {
+      const idx = state.tabs.findIndex((t) => t.tabId === tabId);
+      if (idx === -1) return;
+      state.tabs.splice(idx, 1);
+      if (!state.tabs.length) {
+        state.activeTabId = null;
+        state.project = null;
+        $("emptyState").style.display = "grid";
+        renderProjectTabs();
+        return;
+      }
+      if (state.activeTabId === tabId) {
+        const next = state.tabs[Math.max(0, idx - 1)];
+        state.activeTabId = null;
+        await switchTab(next.tabId);
+      } else {
+        renderProjectTabs();
+      }
+    }
+
+    async function refreshProjects(selectId, openAsNewTab = false) {
       const { projects } = await api("/api/projects");
+      state.projects = projects;
       const sel = $("projectSelect");
       sel.innerHTML = "";
       if (!projects.length) {
@@ -695,9 +840,20 @@
         opt.textContent = p.name;
         sel.appendChild(opt);
       });
-      const target = selectId || projects[0].id;
+      const target = (selectId && projects.some((p) => p.id === selectId)) ? selectId : projects[0].id;
+      const targetProj = projects.find((p) => p.id === target);
       sel.value = target;
-      await loadProject(target);
+      if (openAsNewTab || !state.tabs.length) {
+        await openProjectInTab(target, targetProj?.name || target, false);
+      } else {
+        const activeTab = state.tabs.find((t) => t.tabId === state.activeTabId);
+        if (activeTab) {
+          activeTab.projectId = target;
+          activeTab.projectName = targetProj?.name || target;
+        }
+        await loadProject(target);
+        renderProjectTabs();
+      }
     }
 
     async function loadProject(name) {
@@ -769,7 +925,7 @@
       const nodes = state.project?.graph?.nodes || [];
       const edges = state.project?.graph?.edges || [];
       const mode = $("layoutMode").value;
-      const scale = Math.max(1.2, Math.sqrt(Math.max(nodes.length, 1) / 16));
+      const scale = Math.max(1.45, Math.sqrt(Math.max(nodes.length, 1) / 11));
       const W = Math.round(960 * scale), H = Math.round(560 * scale);
       const pos = {};
       const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
@@ -777,7 +933,7 @@
       if (mode === "spatial") {
         nodes.forEach((n) => {
           const bbox = n.provenance?.[0]?.bbox;
-          if (bbox && bbox.length === 4) {
+          if (bbox && bbox.length === 4 && (bbox[0] > 0 || bbox[1] > 0 || bbox[2] > 0 || bbox[3] > 0)) {
             const cx = ((bbox[0] + bbox[2]) / 2) * W;
             const cy = ((bbox[1] + bbox[3]) / 2) * H;
             pos[n.id] = { x: cx, y: cy };
@@ -807,7 +963,7 @@
         // Iterative AABB collision resolution so zero nodes overlap
         const ids = nodes.map((n) => n.id).filter((id) => pos[id]);
         const boxes = Object.fromEntries(ids.map((id) => [id, _nodeBox(byId[id])]));
-        const padX = 16, padY = 14;
+        const padX = 28, padY = 22;
         for (let iter = 0; iter < 100; iter++) {
           let moved = false;
           for (let i = 0; i < ids.length; i++) {
@@ -840,6 +996,61 @@
           }
           if (!moved) break;
         }
+      } else if (mode === "topo") {
+        // Left-to-right topological flow layout
+        const flowNodes = nodes.filter((n) => !["Instrument", "ControlLoop", "Loop", "Plant", "Sheet"].includes(n.type));
+        const flowIds = new Set(flowNodes.map((n) => n.id));
+        const inDeg = Object.fromEntries(flowNodes.map((n) => [n.id, 0]));
+        const adj = Object.fromEntries(flowNodes.map((n) => [n.id, []]));
+        edges.forEach((e) => {
+          if (e.type === "FLOWS_TO" && flowIds.has(e.source) && flowIds.has(e.target) && e.source !== e.target) {
+            adj[e.source].push(e.target);
+            inDeg[e.target] = (inDeg[e.target] || 0) + 1;
+          }
+        });
+        const layerOf = {};
+        const q = flowNodes.filter((n) => inDeg[n.id] === 0).map((n) => n.id);
+        if (!q.length && flowNodes.length) q.push(flowNodes[0].id);
+        q.forEach((id) => { layerOf[id] = 0; });
+        let head = 0;
+        while (head < q.length) {
+          const cur = q[head++];
+          for (const nxt of adj[cur] || []) {
+            if (layerOf[nxt] === undefined) {
+              layerOf[nxt] = (layerOf[cur] || 0) + 1;
+              q.push(nxt);
+            }
+          }
+        }
+        flowNodes.forEach((n, idx) => {
+          if (layerOf[n.id] === undefined) layerOf[n.id] = idx % 6;
+        });
+        const cols = {};
+        flowNodes.forEach((n) => {
+          const l = layerOf[n.id];
+          (cols[l] = cols[l] || []).push(n.id);
+        });
+        Object.entries(cols).forEach(([lStr, list]) => {
+          const colX = 110 + Number(lStr) * 165;
+          list.forEach((id, rIdx) => {
+            pos[id] = { x: colX, y: 120 + rIdx * 82 };
+          });
+        });
+        // Place Instruments & Loops near their connected node
+        nodes.forEach((n, idx) => {
+          if (pos[n.id]) return;
+          const neighbors = edges
+            .filter((e) => e.source === n.id || e.target === n.id)
+            .map((e) => (e.source === n.id ? pos[e.target] : pos[e.source]))
+            .filter(Boolean);
+          if (neighbors.length) {
+            const ax = neighbors.reduce((s, p) => s + p.x, 0) / neighbors.length;
+            const ay = neighbors.reduce((s, p) => s + p.y, 0) / neighbors.length;
+            pos[n.id] = { x: ax + ((idx % 3) - 1) * 44, y: ay - 56 };
+          } else {
+            pos[n.id] = { x: 110 + (idx % 10) * 120, y: 40 };
+          }
+        });
       } else {
         const groups = ["Equipment", "Component", "PipeSegment", "Instrument", "ControlLoop", "Loop", "OffPageConnector", "Boundary"];
         const maxCols = 10;
@@ -900,21 +1111,26 @@
         const p1 = _boundaryPoint(a, b, byId[e.source]);
         const p2 = _boundaryPoint(b, a, byId[e.target]);
         const hi = sel && (e.source === sel || e.target === sel);
-        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-        line.setAttribute("x1", p1.x);
-        line.setAttribute("y1", p1.y);
-        line.setAttribute("x2", p2.x);
-        line.setAttribute("y2", p2.y);
+        const mx = (p1.x + p2.x) / 2;
+        const my = (p1.y + p2.y) / 2;
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const bend = Math.min(28, Math.hypot(dx, dy) * 0.08);
+        const cx = mx - (dy / (Math.hypot(dx, dy) || 1)) * bend;
+        const cy = my + (dx / (Math.hypot(dx, dy) || 1)) * bend;
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`);
+        path.setAttribute("fill", "none");
         const isSig = e.type === "SIGNAL_TO" || e.type === "SIGNALS_TO";
         const isMeas = e.type === "MEASURES";
         const strokeColor = hi ? "#38bdf8" : isSig ? "#c084fc" : isMeas ? "#34d399" : "#64748b";
-        line.setAttribute("stroke", strokeColor);
-        line.setAttribute("stroke-width", hi ? "2.8" : "1.8");
-        line.setAttribute("vector-effect", "non-scaling-stroke");
-        line.setAttribute("opacity", sel ? (hi ? "1" : "0.25") : "0.9");
-        if (isSig || isMeas) line.setAttribute("stroke-dasharray", "6,4");
-        line.setAttribute("marker-end", hi ? "url(#arrow-hi)" : "url(#arrow)");
-        edgesLayer.appendChild(line);
+        path.setAttribute("stroke", strokeColor);
+        path.setAttribute("stroke-width", hi ? "2.8" : "1.8");
+        path.setAttribute("vector-effect", "non-scaling-stroke");
+        path.setAttribute("opacity", sel ? (hi ? "1" : "0.22") : "0.85");
+        if (isSig || isMeas) path.setAttribute("stroke-dasharray", "6,4");
+        path.setAttribute("marker-end", hi ? "url(#arrow-hi)" : "url(#arrow)");
+        edgesLayer.appendChild(path);
       });
 
       const nodesLayer = $("nodesLayer");
@@ -934,9 +1150,9 @@
         if (n.type === "Instrument" || n.type === "Loop" || n.type === "ControlLoop") {
           const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
           c.setAttribute("r", n.type === "Loop" || n.type === "ControlLoop" ? "20" : "17");
-          c.setAttribute("fill", "#101624");
+          c.setAttribute("fill", "var(--bg-panel)");
           c.setAttribute("stroke", isSel ? "#38bdf8" : color);
-          c.setAttribute("stroke-width", isSel ? "3" : "2");
+          c.setAttribute("stroke-width", isSel ? "3" : "2.2");
           g.appendChild(c);
         } else {
           const { w, h } = _nodeBox(n);
@@ -946,16 +1162,16 @@
           r.setAttribute("width", w);
           r.setAttribute("height", h);
           r.setAttribute("rx", n.type === "Equipment" ? "7" : "12");
-          r.setAttribute("fill", "#101624");
+          r.setAttribute("fill", "var(--bg-panel)");
           r.setAttribute("stroke", isSel ? "#38bdf8" : color);
-          r.setAttribute("stroke-width", isSel ? "3" : "2");
+          r.setAttribute("stroke-width", isSel ? "3" : "2.2");
           g.appendChild(r);
         }
 
         const txt = document.createElementNS("http://www.w3.org/2000/svg", "text");
         txt.setAttribute("text-anchor", "middle");
         txt.setAttribute("dominant-baseline", "central");
-        txt.setAttribute("fill", "#e6edf7");
+        txt.setAttribute("fill", "var(--text)");
         txt.setAttribute("font-family", "var(--mono)");
         txt.setAttribute("font-size", n.type === "PipeSegment" ? "9.5" : "10.5");
         txt.setAttribute("font-weight", "600");
@@ -1550,7 +1766,7 @@
         const summaryHtml = (res.answer || "")
           .replace(/^### (.*)$/gm, '<div style="font-weight:700;color:var(--text);font-size:13px;margin:4px 0 6px;">$1</div>')
           .replace(/\*\*(.*?)\*\*/g, '<strong style="color:var(--text);">$1</strong>')
-          .replace(/`(.*?)`/g, '<code style="font-family:var(--mono);color:#38bdf8;">$1</code>')
+          .replace(/`(.*?)`/g, '<code style="font-family:var(--mono);color:var(--accent);">$1</code>')
           .replace(/\n/g, "<br/>");
         const provBadge = res.provider ? `<div style="margin-bottom:6px;"><span class="badge" style="font-size:10px;">${_escHtml(res.provider)}</span></div>` : "";
         $("assistantResults").innerHTML = `
@@ -1765,7 +1981,19 @@
     });
 
     // Controls
-    $("projectSelect").onchange = (e) => loadProject(e.target.value);
+    $("projectSelect").onchange = (e) => {
+      const id = e.target.value;
+      const opt = e.target.selectedOptions?.[0];
+      openProjectInTab(id, opt ? opt.textContent : id, false);
+    };
+    $("btnNewTab").onclick = () => {
+      const sel = $("projectSelect");
+      const opts = Array.from(sel.options).filter((o) => o.value);
+      if (!opts.length) return;
+      const openIds = new Set(state.tabs.map((t) => t.projectId));
+      const next = opts.find((o) => !openIds.has(o.value)) || opts[0];
+      openProjectInTab(next.value, next.textContent, true);
+    };
     $("layoutMode").onchange = () => { computePositions(); renderGraph(); fitToScreen(); };
     $("assetSearch").oninput = renderAssetList;
     $("btnZoomIn").onclick = () => { const r = $("graphSvg").getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1.2); };
@@ -1850,6 +2078,30 @@
         await refreshProjects();
       } catch (err) {
         alert(err.message || "Failed to delete project");
+      } finally {
+        hideLoading();
+      }
+    };
+
+    $("btnClearProjects").onclick = async () => {
+      const count = (state.projects && state.projects.length) || $("projectSelect").options.length;
+      if (!count || !$("projectSelect").value) return;
+      if (!confirm(`Clear all ${count} projects from this list? This cannot be undone.`)) return;
+      showLoading("Clearing project list...");
+      try {
+        await api("/api/clear-projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        state.project = null;
+        state.projects = [];
+        state.tabs = [];
+        state.activeTabId = null;
+        renderProjectTabs();
+        await refreshProjects();
+      } catch (err) {
+        alert(err.message || "Failed to clear project list");
       } finally {
         hideLoading();
       }
@@ -1960,27 +2212,99 @@
       state.pendingFiles = files.filter((f) => /\.(dxf|pdf|json)$/i.test(f.name));
       $("uploadFileList").textContent = state.pendingFiles.map((f) => f.name).join(", ") || "No .dxf, .pdf, or .json files selected";
     }
+    let _queueTimer = null;
+    let _knownDoneIds = new Set();
+
+    function _renderQueue(jobs) {
+      const allItems = (jobs || []).flatMap((j) => j.items || []);
+      if (!allItems.length) return;
+      const pending = allItems.filter((it) => it.status === "queued" || it.status === "processing").length;
+      const done = allItems.filter((it) => it.status === "done").length;
+      $("btnQueue").style.display = "inline-flex";
+      $("btnQueue").innerHTML = pending
+        ? `<span class="queue-spin"></span> ${done}/${allItems.length} Ready`
+        : `✓ ${done}/${allItems.length} Ready`;
+
+      $("queueList").innerHTML = allItems.map((it) => {
+        if (it.status === "processing") {
+          return `<div class="queue-item"><span>${_escHtml(it.project_name)}</span><span style="display:flex;align-items:center;gap:5px;color:#38bdf8;"><span class="queue-spin"></span> Loading</span></div>`;
+        }
+        if (it.status === "queued") {
+          return `<div class="queue-item"><span>${_escHtml(it.project_name)}</span><span style="color:var(--text-dim);">◷ Queued</span></div>`;
+        }
+        if (it.status === "done") {
+          return `<div class="queue-item done" onclick="refreshProjects('${_escHtml(it.project_id)}', true)" title="Click to open in a tab"><span><strong>${_escHtml(it.project_name)}</strong></span><span style="color:#4ade80;">✓ Open</span></div>`;
+        }
+        return `<div class="queue-item" style="border-color:rgba(248,113,113,0.4);" title="${_escHtml(it.error || '')}"><span>${_escHtml(it.project_name)}</span><span style="color:#f87171;">✕ Error</span></div>`;
+      }).join("");
+    }
+
+    async function _pollJobs(jobId, firstSelectPending) {
+      try {
+        const res = await api(`/api/jobs${jobId ? `?id=${encodeURIComponent(jobId)}` : ""}`);
+        const jobs = res.jobs || [];
+        _renderQueue(jobs);
+
+        let newlyDoneId = null;
+        for (const j of jobs) {
+          for (const it of j.items || []) {
+            if (it.status === "done" && !_knownDoneIds.has(it.project_id)) {
+              _knownDoneIds.add(it.project_id);
+              if (!newlyDoneId) newlyDoneId = it.project_id;
+            }
+          }
+        }
+        if (newlyDoneId) {
+          await refreshProjects(firstSelectPending ? newlyDoneId : (state.project?.id || newlyDoneId));
+          firstSelectPending = false;
+        }
+        const stillRunning = jobs.some((j) => j.status === "running");
+        if (stillRunning) {
+          _queueTimer = setTimeout(() => _pollJobs(jobId, firstSelectPending), 1200);
+        }
+      } catch (_) {}
+    }
+
+    $("btnQueue").onclick = () => {
+      const p = $("queuePanel");
+      p.style.display = p.style.display === "none" || !p.style.display ? "block" : "none";
+    };
+
     $("btnSubmitUpload").onclick = async () => {
-      if (!state.pendingFiles.length) return alert("Select at least one .dxf file.");
+      if (!state.pendingFiles.length) return alert("Select at least one .dxf, .pdf, or .json file.");
       const files = await Promise.all(state.pendingFiles.map((f) => new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve({ name: f.name, content_base64: reader.result.split(",")[1] });
         reader.onerror = reject;
         reader.readAsDataURL(f);
       })));
-      showLoading("Uploading & building P&ID Knowledge Graph...");
       try {
-        const res = await api("/api/upload-dxf", {
+        const res = await api("/api/upload-async", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ plant_name: $("uploadPlantName").value, files }),
         });
         closeUpload();
-        await refreshProjects(res.project);
+        if (_queueTimer) clearTimeout(_queueTimer);
+        $("queuePanel").style.display = "block";
+        _renderQueue([res.job]);
+        _pollJobs(res.job.id, true);
       } catch (err) {
-        alert(err.message || "Failed to process uploaded file.");
-      } finally {
-        hideLoading();
+        // Fallback to sync upload if older server
+        showLoading("Uploading & building P&ID Knowledge Graph...");
+        try {
+          const res = await api("/api/upload-dxf", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ plant_name: $("uploadPlantName").value, files }),
+          });
+          closeUpload();
+          await refreshProjects(res.project);
+        } catch (err2) {
+          alert(err2.message || "Failed to process uploaded file.");
+        } finally {
+          hideLoading();
+        }
       }
     };
 

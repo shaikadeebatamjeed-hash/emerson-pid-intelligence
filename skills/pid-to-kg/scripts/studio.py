@@ -191,11 +191,164 @@ def _build_from_dxfs(work_dir: Path, dxf_paths: list[Path], plant_name: str) -> 
     return {"project": work_dir.name, "stats": kg.stats}
 
 
+_JOBS: dict[str, dict[str, Any]] = {}
+_JOBS_LOCK = __import__("threading").Lock()
+
+
+def _save_single_page_project(work_dir: Path, plant_name: str, pages: list[Any], source_desc: str, source_type: str) -> dict[str, Any]:
+    kg = build_graph(pages, _safe_slug(plant_name), plant_name, source_desc)
+    kg.issues.extend(run_qa(kg, work_dir))
+    sev: dict[str, int] = {}
+    for issue in kg.issues:
+        sev[issue["severity"]] = sev.get(issue["severity"], 0) + 1
+    kg.stats["issues_by_severity"] = sev
+
+    out = work_dir / "kg"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "graph.json").write_text(kg.model_dump_json(indent=1, exclude_none=True), encoding="utf-8")
+    write_duckdb(kg, out / "graph.duckdb")
+    (out / "summary.md").write_text(write_summary(kg), encoding="utf-8")
+    write_report(kg, kg.issues, out / "qa_report.md", work_dir)
+    (work_dir / "manifest.json").write_text(json.dumps({"plant_name": plant_name, "source_type": source_type}, indent=2), encoding="utf-8")
+    return {"project": work_dir.name, "stats": kg.stats}
+
+
+def _start_upload_job(active_root: Path, plant_name: str, files: list[dict[str, Any]]) -> dict[str, Any]:
+    import threading
+    import uuid
+
+    if not files:
+        raise ValueError("No files provided")
+
+    job_id = uuid.uuid4().hex[:10]
+    stage_dir = active_root / "_staging" / job_id
+    stage_dir.mkdir(parents=True, exist_ok=True)
+
+    tasks: list[dict[str, Any]] = []
+    for item in files:
+        fname = Path(str(item["name"])).name
+        low = fname.lower()
+        raw = base64.b64decode(item["content_base64"])
+        dest = stage_dir / fname
+        dest.write_bytes(raw)
+        if low.endswith(".pdf"):
+            import pypdfium2 as pdfium
+
+            pdf = pdfium.PdfDocument(str(dest))
+            n_pages = len(pdf)
+            pdf.close()
+            for pidx in range(n_pages):
+                tasks.append({
+                    "kind": "pdf_page",
+                    "path": dest,
+                    "fname": fname,
+                    "page_idx": pidx,
+                    "label": f"{fname} · Page {pidx + 1}" if len(files) > 1 or n_pages > 1 else fname,
+                    "suffix": f"p{pidx + 1}" if n_pages > 1 else "",
+                })
+        elif low.endswith(".dxf"):
+            tasks.append({
+                "kind": "dxf",
+                "path": dest,
+                "fname": fname,
+                "label": fname,
+                "suffix": Path(fname).stem if len(files) > 1 else "",
+            })
+        elif low.endswith(".json"):
+            tasks.append({
+                "kind": "json",
+                "path": dest,
+                "fname": fname,
+                "label": fname,
+                "suffix": Path(fname).stem if len(files) > 1 else "",
+            })
+        else:
+            raise ValueError(f"Unsupported file '{fname}': upload .dxf, .pdf, or .json")
+
+    multi = len(tasks) > 1
+    job_items: list[dict[str, Any]] = []
+    for idx, t in enumerate(tasks, start=1):
+        pname = f"{plant_name} ({t['label']})" if multi else plant_name
+        pid = _safe_slug(pname)
+        t["project_name"] = pname
+        t["project_id"] = pid
+        job_items.append({
+            "index": idx,
+            "label": t["label"],
+            "project_id": pid,
+            "project_name": pname,
+            "status": "queued",
+            "error": None,
+            "stats": None,
+        })
+
+    job = {
+        "id": job_id,
+        "root": str(active_root),
+        "plant_name": plant_name,
+        "status": "running",
+        "items": job_items,
+    }
+    with _JOBS_LOCK:
+        _JOBS[job_id] = job
+
+    def _worker() -> None:
+        for idx, t in enumerate(tasks):
+            with _JOBS_LOCK:
+                job["items"][idx]["status"] = "processing"
+            try:
+                work_dir = active_root / t["project_id"]
+                (work_dir / "input").mkdir(parents=True, exist_ok=True)
+                dest_in = work_dir / "input" / t["fname"]
+                dest_in.write_bytes(t["path"].read_bytes())
+
+                if t["kind"] == "dxf":
+                    res = _build_from_dxfs(work_dir, [dest_in], t["project_name"])
+                elif t["kind"] == "pdf_page":
+                    pages = _extract_pdf_pages(dest_in, start_page=t["page_idx"] + 1, page_indices=[t["page_idx"]])
+                    res = _save_single_page_project(work_dir, t["project_name"], pages, t["label"], "pdf")
+                else:
+                    from pidkg.models import PageExtraction
+
+                    parsed_json = json.loads(dest_in.read_text(encoding="utf-8"))
+                    if isinstance(parsed_json, dict) and "nodes" in parsed_json and "edges" in parsed_json:
+                        out = work_dir / "kg"
+                        out.mkdir(parents=True, exist_ok=True)
+                        (out / "graph.json").write_text(json.dumps(parsed_json, indent=1), encoding="utf-8")
+                        kg = Graph.load(out / "graph.json")
+                        write_duckdb(kg, out / "graph.duckdb")
+                        (out / "summary.md").write_text(write_summary(kg), encoding="utf-8")
+                        (work_dir / "manifest.json").write_text(json.dumps({"plant_name": t["project_name"], "source_type": "json"}, indent=2), encoding="utf-8")
+                        res = {"project": work_dir.name, "stats": parsed_json.get("stats", {})}
+                    else:
+                        pe = PageExtraction.model_validate(parsed_json)
+                        res = _save_single_page_project(work_dir, t["project_name"], [pe], t["fname"], "json")
+
+                with _JOBS_LOCK:
+                    job["items"][idx]["status"] = "done"
+                    job["items"][idx]["stats"] = res.get("stats")
+            except Exception as exc:
+                with _JOBS_LOCK:
+                    job["items"][idx]["status"] = "error"
+                    job["items"][idx]["error"] = str(exc)
+
+        with _JOBS_LOCK:
+            job["status"] = "done"
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"id": job_id, "plant_name": plant_name, "status": "running", "items": job_items}
+
+
 def _list_projects(work_root: Path) -> list[dict[str, Any]]:
     if not work_root.exists():
         return []
+    candidates = [
+        d for d in work_root.iterdir()
+        if d.is_dir() and (d / "kg" / "graph.json").exists()
+    ]
+    candidates.sort(key=lambda d: (d / "kg" / "graph.json").stat().st_mtime, reverse=True)
     projects = []
-    for d in sorted(work_root.iterdir()):
+    for d in candidates:
         gpath = d / "kg" / "graph.json"
         if d.is_dir() and gpath.exists():
             data = json.loads(gpath.read_text(encoding="utf-8"))
@@ -295,29 +448,231 @@ def _run_query(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"Unknown query action: {action}")
 
 
-def _extract_pdf_pages(pdf_path: Path, start_page: int = 1) -> list[Any]:
-    """Extract ISA-tagged instruments, valves, and equipment from a PDF's text layer."""
+from pdf_normalizer import (  # noqa: E402
+    extract_pdf_annotations,
+    extract_pdf_vector_segments,
+    is_garbled_text,
+    slice_image_tiles as _slice_image_tiles,
+    trace_vector_connections,
+    vlm_extract_pid_multiscale as _vlm_extract_pid_multiscale,
+    vlm_extract_tile as _vlm_extract_tile,
+    win_ocr_image as _win_ocr_image,
+)
+
+
+def _extract_pdf_pages(pdf_path: Path, start_page: int = 1, page_indices: list[int] | None = None) -> list[Any]:
+    """3-Tier Unified PDF-to-KG extractor:
+    Tier 1: Vector text layer (pypdfium2 text_runs + split-bubble pairing)
+    Tier 2: High-DPI overlapping tile slicing + RapidOCR (when installed)
+    Tier 3: Vision-Language Model tile extraction (when GEMINI_API_KEY / OPENAI_API_KEY is set)
+    """
     import pypdfium2 as pdfium
+    from pidkg import ocr as pid_ocr
     from pidkg.isa import normalize_tag, parse_isa_tag
-    from pidkg.models import Component, Equipment, Instrument, PageExtraction, SheetInfo
-    from pidkg.pdf import text_runs
+    from pidkg.models import Component, Equipment, Instrument, Line, PageExtraction, ProcessRef, SheetInfo, Signal
+    from pidkg.pdf import probe_page, text_runs
 
     CONTROL_VALVE_PREFIXES = {"FV", "PV", "LV", "TV", "KV", "XV", "UV", "FCV", "PCV", "LCV", "TCV"}
     RELIEF_VALVE_PREFIXES = {"PSV", "PRV", "PSE", "TSV", "VRV", "PVRV"}
-    EQ_PREFIX_MAP = {"P": "centrifugal_pump", "E": "heat_exchanger", "HX": "heat_exchanger", "TK": "tank", "T": "tank", "V": "vessel", "R": "reactor", "C": "compressor", "K": "compressor"}
+    EQ_PREFIX_MAP = {"P": "centrifugal_pump", "E": "heat_exchanger", "HX": "heat_exchanger", "TK": "tank", "T": "tank", "V": "vessel", "R": "reactor", "C": "compressor", "K": "compressor", "PGR": "vessel", "PGL": "vessel", "PMP": "centrifugal_pump", "CAB": "tank"}
+    COMPLEX_EQ_RE = re.compile(r"^[A-Z]{2,4}-[A-Z0-9]{1,4}-[A-Z0-9]{2,5}-\d{2,4}[A-Z]?$")
 
     doc = pdfium.PdfDocument(str(pdf_path))
     pages_out: list[PageExtraction] = []
     try:
-        for idx in range(len(doc)):
-            runs = text_runs(str(pdf_path), idx + 1)
+        indices = page_indices if page_indices is not None else list(range(len(doc)))
+        for idx in indices:
+            probe = probe_page(doc, idx)
+            raw_runs = text_runs(str(pdf_path), idx + 1)
+            annots = extract_pdf_annotations(doc[idx], probe.width_pt, probe.height_pt)
+            garbled = is_garbled_text(raw_runs)
+            runs = (list(annots) if garbled else raw_runs + annots)
             instruments: list[Instrument] = []
             components: list[Component] = []
             equipment: list[Equipment] = []
+            lines: list[Line] = []
+            signals: list[Signal] = []
             seen: set[str] = set()
-            from pidkg.models import Line, Signal
 
-            # Filter out titleblock/file-path noise
+            # Tier 2/3: Whenever VLM is configured OR page has SHX/garbled/raster text, render & slice into tiles
+            import os as _os
+            has_vlm = bool(_os.environ.get("GEMINI_API_KEY") or _os.environ.get("OPENAI_API_KEY") or _os.environ.get("OLLAMA_VISION_MODEL") or _os.environ.get("OLLAMA_MODEL"))
+            if has_vlm or garbled or len(runs) < 8 or probe.page_class in ("vector_outlined", "raster"):
+                bitmap = doc[idx].render(scale=300 / 72.0)
+                pil_img = bitmap.to_pil()
+                tile_cols = 3 if pil_img.width > pil_img.height * 1.25 else 2
+                tiles = _slice_image_tiles(pil_img, rows=2, cols=tile_cols, overlap=0.15)
+                w, h = pil_img.size
+
+                # Gather OCR hints first if page has no TrueType text
+                if garbled or len(runs) < 8:
+                    if pid_ocr.available() or sys.platform == "win32":
+                        ocr_runs = []
+                        for tile in tiles:
+                            tx0, ty0, _, _ = tile["norm"]
+                            boxes = pid_ocr.ocr_image(tile["img"]) if pid_ocr.available() else _win_ocr_image(tile["img"])
+                            for box in boxes:
+                                bx0, by0, bx1, by1 = box["bbox"]
+                                ocr_runs.append({
+                                    "text": box["text"],
+                                    "bbox": [tx0 + bx0 / w, ty0 + by0 / h, tx0 + bx1 / w, ty0 + by1 / h],
+                                })
+                        if ocr_runs:
+                            runs = ocr_runs
+
+                # Zoom-Out + Zoom-In Multi-Scale VLM extraction (symbols + connections)
+                if has_vlm:
+                    vlm_res = _vlm_extract_pid_multiscale(pil_img, tiles, runs)
+                    if vlm_res:
+                        from pidkg.models import OffPageConnector
+                        from pidkg.ontology import COMPONENT_KINDS, EQUIPMENT_KINDS
+
+                        # Helper to backfill missing bbox from OCR/TrueType runs
+                        def _lookup_bbox(tag_str: str) -> list[float] | None:
+                            t_low = tag_str.lower().replace("-", "")
+                            for r in runs:
+                                r_txt = str(r.get("text") or "").strip().lower().replace("-", "")
+                                if r_txt and (r_txt == t_low or t_low in r_txt):
+                                    b = r.get("bbox")
+                                    if isinstance(b, list) and len(b) == 4 and any(v > 0 for v in b):
+                                        return [max(0.0, min(1.0, float(v))) for v in b]
+                            return None
+
+                        def _is_spatial_dup(new_bbox: list[float] | None, existing_list: list[Any]) -> bool:
+                            if not new_bbox:
+                                return False
+                            nx, ny = (new_bbox[0] + new_bbox[2]) / 2, (new_bbox[1] + new_bbox[3]) / 2
+                            for ex in existing_list:
+                                if ex.bbox and (((ex.bbox[0] + ex.bbox[2]) / 2 - nx) ** 2 + ((ex.bbox[1] + ex.bbox[3]) / 2 - ny) ** 2) ** 0.5 < 0.028:
+                                    return True
+                            return False
+
+                        opcs: list[OffPageConnector] = []
+                        for eq in vlm_res.get("equipment", []) or []:
+                            eid = str(eq.get("id") or "").strip()
+                            ekind = str(eq.get("kind") or "other").strip()
+                            if ekind not in EQUIPMENT_KINDS:
+                                ekind = "other"
+                            eb = eq.get("bbox") or _lookup_bbox(eid)
+                            if eid and eid not in seen and not _is_spatial_dup(eb, equipment):
+                                seen.add(eid)
+                                equipment.append(Equipment(id=eid, tag=eid, kind=ekind, bbox=eb, confidence=0.9))
+                        SPEC_NOISE_RE = re.compile(r"^(?:BA|GA|CH|GL)\d{3,4}(?:-[A-Z0-9]+)?$|^(?:TSO|CSC|NC|LO|FO|FC)(?:-\d+)?$", re.IGNORECASE)
+                        for cp in vlm_res.get("components", []) or []:
+                            cid = str(cp.get("id") or "").strip()
+                            if not cid or SPEC_NOISE_RE.match(cid):
+                                continue
+                            ckind = str(cp.get("kind") or "manual_valve").strip()
+                            if ckind not in COMPONENT_KINDS:
+                                ckind = "manual_valve"
+                            cb = cp.get("bbox") or _lookup_bbox(cid)
+                            if cid not in seen and not _is_spatial_dup(cb, components):
+                                seen.add(cid)
+                                components.append(Component(id=cid, tag=cid, kind=ckind, bbox=cb, confidence=0.9))
+                        raw_measures: dict[str, str] = {}
+                        for ins in vlm_res.get("instruments", []) or []:
+                            iid = str(ins.get("id") or "").strip()
+                            ib = ins.get("bbox") or _lookup_bbox(iid)
+                            if iid and iid not in seen and not _is_spatial_dup(ib, instruments):
+                                seen.add(iid)
+                                meas = ins.get("measures")
+                                if meas:
+                                    raw_measures[iid] = str(meas)
+                                instruments.append(Instrument(
+                                    id=iid,
+                                    tag=iid,
+                                    location=ins.get("location") or "field",
+                                    measures=None,
+                                    bbox=ib,
+                                    confidence=0.9,
+                                ))
+                        for opc in vlm_res.get("off_page_connectors", []) or []:
+                            oid = str(opc.get("id") or opc.get("tag") or "").strip()
+                            if oid and oid not in seen:
+                                seen.add(oid)
+                                opcs.append(OffPageConnector(id=oid, tag=opc.get("tag") or oid, direction=opc.get("direction") or "out", bbox=opc.get("bbox") or _lookup_bbox(oid), confidence=0.85))
+
+                        # Deterministic PDF vector-path connection tracing (combines with VLM Set-of-Mark)
+                        vec_segs = extract_pdf_vector_segments(doc[idx])
+                        if vec_segs:
+                            vec_nodes = {
+                                "equipment": [{"id": e.id, "bbox": e.bbox} for e in equipment if e.bbox],
+                                "components": [{"id": c.id, "bbox": c.bbox} for c in components if c.bbox],
+                                "instruments": [{"id": i.id, "bbox": i.bbox} for i in instruments if i.bbox],
+                                "off_page_connectors": [{"id": o.id, "bbox": o.bbox} for o in opcs if o.bbox],
+                            }
+                            vec_traced = trace_vector_connections(vec_segs, vec_nodes)
+                            vlm_res.setdefault("lines", []).extend(vec_traced.get("lines", []))
+                            vlm_res.setdefault("signals", []).extend(vec_traced.get("signals", []))
+                            vlm_res.setdefault("measures", []).extend(vec_traced.get("measures", []))
+
+                        # Fuzzy-resolve endpoint IDs (e.g. V311 / "V 311" / V_311 -> V-311)
+                        norm_lookup = {re.sub(r"[\s\-_]+", "", nid.lower()): nid for nid in seen}
+                        def _resolve_id(raw_id: Any) -> str | None:
+                            s = str(raw_id or "").strip()
+                            if not s:
+                                return None
+                            if s in seen:
+                                return s
+                            return norm_lookup.get(re.sub(r"[\s\-_]+", "", s.lower()))
+
+                        seen_lines: set[tuple[str, str]] = set()
+                        for ln in vlm_res.get("lines", []) or []:
+                            src = _resolve_id(ln.get("from"))
+                            dst = _resolve_id(ln.get("to"))
+                            if src and dst and src != dst and (src, dst) not in seen_lines:
+                                seen_lines.add((src, dst))
+                                lid = f"L-{len(lines) + 1}"
+                                lines.append(Line(**{"id": lid, "line_number": ln.get("line_number"), "from": src, "to": dst, "flow_direction": "shown", "confidence": 0.85}))
+                        seen_sigs: set[tuple[str, str]] = set()
+                        for sg in vlm_res.get("signals", []) or []:
+                            sf = _resolve_id(sg.get("from"))
+                            st = _resolve_id(sg.get("to"))
+                            if sf and st and sf != st and (sf, st) not in seen_sigs:
+                                seen_sigs.add((sf, st))
+                                stype = str(sg.get("type") or "electrical").strip()
+                                if stype not in ("electrical", "pneumatic", "hydraulic", "software", "capillary", "unknown"):
+                                    stype = "electrical"
+                                signals.append(Signal(**{"from": sf, "to": st, "type": stype, "confidence": 0.85}))
+
+                        # Apply visually traced instrument-to-target MEASURES (Pass 3 first, then validated Pass 2)
+                        inst_by_id = {inst.id: inst for inst in instruments}
+                        for m in vlm_res.get("measures", []) or []:
+                            iid = _resolve_id(m.get("instrument") or m.get("from"))
+                            tid = _resolve_id(m.get("target") or m.get("to"))
+                            if iid and tid and iid != tid and iid in inst_by_id and inst_by_id[iid].measures is None:
+                                inst_by_id[iid].measures = ProcessRef(item=tid)
+                        for iid, raw_t in raw_measures.items():
+                            tid = _resolve_id(raw_t)
+                            if tid and iid != tid and iid in inst_by_id and inst_by_id[iid].measures is None:
+                                inst_by_id[iid].measures = ProcessRef(item=tid)
+
+                        pages_out.append(PageExtraction(
+                            page=start_page + idx,
+                            sheet=SheetInfo(drawing_number=f"{pdf_path.stem}_p{idx + 1}", title=pdf_path.stem, drawing_type="pid"),
+                            equipment=equipment, components=components, instruments=instruments, off_page_connectors=opcs, lines=lines, signals=signals,
+                        ))
+                        continue
+                    raise RuntimeError(
+                        f"VLM extraction failed on PDF page {idx + 1} (check API key, quota/rate-limit, or server logs)."
+                    )
+
+                if len(runs) == 0:
+                    raise ValueError(
+                        f"PDF page {idx + 1} has no selectable text (classified as '{probe.page_class}'). "
+                        "Set GEMINI_API_KEY or OPENAI_API_KEY for VLM tile extraction."
+                    )
+
+            # Filter out titleblock, notes sidebar, file-path noise, and non-P&ID spec codes
+            NON_ISA_PREFIXES = {
+                "NOTE", "SPEC", "LINE", "PAGE", "SIZE", "PIPE", "HOLD", "ITEM", "DWG", "REV",
+                "ASME", "ANSI", "API", "GRADE", "CLASS", "CODE", "BA", "GA", "CH", "GL",
+                "AKH", "KNK", "NWG", "CR", "CS", "SS", "DH", "VG", "CO", "TO", "PIG",
+                "HEAD", "GEAR", "PUMP", "TEE", "TBA", "AIA", "A1A", "AK", "VI", "LUCK",
+                "STOP", "SET", "SEI", "TSO", "NC", "LO", "SC", "CSC", "FB",
+            }
+            VALID_ISA_FIRST = set("FPLTASVWZ")
+            PIPE_SPEC_SUFFIX_RE = re.compile(r"-(?:X\d+|A\d+[A-Z]?|D\d+[A-Z]?|[A-Z]\d[A-Z])$")
             clean_runs = []
             for r in runs:
                 txt = str(r.get("text") or "").strip()
@@ -327,16 +682,26 @@ def _extract_pdf_pages(pdf_path: Path, start_page: int = 1) -> list[Any]:
                 bbox = [max(0.0, min(1.0, float(v))) for v in raw_bbox]
                 cx = (bbox[0] + bbox[2]) / 2.0
                 cy = (bbox[1] + bbox[3]) / 2.0
+                # Skip right-side General/Specific Notes column & bottom title block
+                if cx > 0.79 or cy > 0.87:
+                    continue
                 clean_runs.append({"text": txt, "bbox": bbox, "cx": cx, "cy": cy})
 
-            # 1. Single-line ISA tags & equipment tags
+            def _is_valid_pid_isa(isa_obj) -> bool:
+                if not isa_obj or not (2 <= len(isa_obj.letters) <= 3):
+                    return False
+                if isa_obj.letters in NON_ISA_PREFIXES:
+                    return False
+                return isa_obj.letters[0] in VALID_ISA_FIRST
+
+            # 1. Single-line ISA tags & equipment tags (including multi-part ONGC/Petronas tags)
             for r in clean_runs:
                 norm = normalize_tag(r["text"])
                 if not norm or norm in seen:
                     continue
                 bbox = r["bbox"]
                 isa = parse_isa_tag(norm)
-                if isa:
+                if _is_valid_pid_isa(isa):
                     seen.add(norm)
                     if isa.letters in RELIEF_VALVE_PREFIXES:
                         components.append(Component(id=norm, tag=norm, kind="relief_valve", bbox=bbox, confidence=0.85))
@@ -344,14 +709,19 @@ def _extract_pdf_pages(pdf_path: Path, start_page: int = 1) -> list[Any]:
                         components.append(Component(id=norm, tag=norm, kind="control_valve", bbox=bbox, confidence=0.85))
                     else:
                         instruments.append(Instrument(id=norm, tag=norm, location="field", bbox=bbox, confidence=0.85))
-                elif "-" in norm:
+                elif COMPLEX_EQ_RE.match(norm):
+                    prefix = norm.split("-", 1)[0]
+                    if prefix in EQ_PREFIX_MAP:
+                        seen.add(norm)
+                        equipment.append(Equipment(id=norm, tag=norm, kind=EQ_PREFIX_MAP[prefix], bbox=bbox, confidence=0.85))
+                elif "-" in norm and not PIPE_SPEC_SUFFIX_RE.search(norm):
                     prefix = norm.split("-", 1)[0]
                     if prefix in EQ_PREFIX_MAP and norm.split("-", 1)[1][:1].isdigit():
                         seen.add(norm)
                         equipment.append(Equipment(id=norm, tag=norm, kind=EQ_PREFIX_MAP[prefix], bbox=bbox, confidence=0.8))
 
-            # 2. Pair multi-line ISA bubbles (e.g. "LIT" above "100, 114B")
-            isa_letter_re = re.compile(r"^[A-Z]{2,4}$")
+            # 2. Pair multi-line ISA bubbles (e.g. "LIT" above "100, 114B", "PT" above "011")
+            isa_letter_re = re.compile(r"^[FPLTASVWZ][A-Z]{1,2}$")
             loop_num_re = re.compile(r"^\d{2,4}(?:[.,\s-]+\d{2,4}[A-Z]?)?$")
             for i, top in enumerate(clean_runs):
                 letters = top["text"].strip().upper()
@@ -374,7 +744,7 @@ def _extract_pdf_pages(pdf_path: Path, start_page: int = 1) -> list[Any]:
                 if best_j is not None:
                     num_clean = re.sub(r"[,\s.]+", "-", clean_runs[best_j]["text"].strip()).strip("-")
                     tag = f"{letters}-{num_clean}"
-                    if tag not in seen and parse_isa_tag(tag):
+                    if tag not in seen and _is_valid_pid_isa(parse_isa_tag(tag)):
                         seen.add(tag)
                         b1, b2 = top["bbox"], clean_runs[best_j]["bbox"]
                         merged_bbox = [min(b1[0], b2[0]), min(b1[1], b2[1]), max(b1[2], b2[2]), max(b1[3], b2[3])]
@@ -403,8 +773,6 @@ def _extract_pdf_pages(pdf_path: Path, start_page: int = 1) -> list[Any]:
                         break
 
             # 4. Build cleaner pipe topology: main-line left-to-right + branch units (e.g. Container/Drain)
-            lines: list[Line] = []
-            signals: list[Signal] = []
             main_eq = sorted([e for e in equipment if (e.bbox[1] if e.bbox else 0.0) < 0.62], key=lambda e: (e.bbox[0] if e.bbox else 0.0))
             branch_eq = [e for e in equipment if (e.bbox[1] if e.bbox else 0.0) >= 0.62]
 
@@ -441,13 +809,33 @@ def _extract_pdf_pages(pdf_path: Path, start_page: int = 1) -> list[Any]:
                 if len(group) >= 2:
                     group_sorted = sorted(group, key=lambda x: -(x.bbox[1] if x.bbox else 0.0))
                     for k in range(len(group_sorted) - 1):
-                        signals.append(Signal(**{
-                            "from": group_sorted[k].id,
-                            "to": group_sorted[k+1].id,
-                            "type": "electrical",
-                            "purpose": "measurement",
-                            "confidence": 0.7,
-                        }))
+                        a_b = group_sorted[k].bbox or [0, 0, 0, 0]
+                        b_b = group_sorted[k + 1].bbox or [0, 0, 0, 0]
+                        dist = ((a_b[0] - b_b[0]) ** 2 + (a_b[1] - b_b[1]) ** 2) ** 0.5
+                        if dist <= 0.35:
+                            signals.append(Signal(**{
+                                "from": group_sorted[k].id,
+                                "to": group_sorted[k + 1].id,
+                                "type": "electrical",
+                                "purpose": "measurement",
+                                "confidence": 0.7,
+                            }))
+
+            # Attach unlinked instruments to nearest equipment so graphs show process-monitoring relationships
+            if equipment:
+                for inst in instruments:
+                    if inst.measures is None and inst.bbox:
+                        ix = (inst.bbox[0] + inst.bbox[2]) / 2.0
+                        iy = (inst.bbox[1] + inst.bbox[3]) / 2.0
+                        nearest_eq = min(
+                            equipment,
+                            key=lambda eq: (((eq.bbox[0] + eq.bbox[2]) / 2.0 - ix) ** 2 + ((eq.bbox[1] + eq.bbox[3]) / 2.0 - iy) ** 2) if eq.bbox else 9.0,
+                        )
+                        if nearest_eq.bbox:
+                            ex = (nearest_eq.bbox[0] + nearest_eq.bbox[2]) / 2.0
+                            ey = (nearest_eq.bbox[1] + nearest_eq.bbox[3]) / 2.0
+                            if ((ex - ix) ** 2 + (ey - iy) ** 2) ** 0.5 <= 0.55:
+                                inst.measures = ProcessRef(item=nearest_eq.id)
 
             pages_out.append(
                 PageExtraction(
@@ -891,14 +1279,14 @@ def _call_llm_grounded(question: str, graph_context: str) -> tuple[str | None, s
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if gemini_key:
         model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         payload = json.dumps({
             "system_instruction": {"parts": [{"text": _PID_DOMAIN_SYSTEM_PROMPT}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 600},
         }).encode("utf-8")
         try:
-            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key}, method="POST")
             with urllib.request.urlopen(req, timeout=20) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 txt = data["candidates"][0]["content"]["parts"][0]["text"].strip()
@@ -1371,6 +1759,16 @@ def make_handler(work_root: Path):
                 elif parsed.path == "/api/projects":
                     active_root = self._effective_work_root()
                     self._send_json({"projects": _list_projects(active_root)})
+                elif parsed.path == "/api/jobs":
+                    active_root = str(self._effective_work_root())
+                    jid = qs.get("id", [""])[0].strip()
+                    with _JOBS_LOCK:
+                        jobs = [
+                            {"id": j["id"], "plant_name": j["plant_name"], "status": j["status"], "items": list(j["items"])}
+                            for j in _JOBS.values()
+                            if j["root"] == active_root and (not jid or j["id"] == jid)
+                        ]
+                    self._send_json({"jobs": jobs})
                 elif parsed.path == "/api/project":
                     active_root = self._effective_work_root()
                     name = qs.get("name", [""])[0]
@@ -1517,6 +1915,11 @@ def make_handler(work_root: Path):
                         return
                     res = _build_from_dxfs(self._effective_work_root() / "sample-plant", [SAMPLE_DXF], "Sample Plant (DXF)")
                     self._send_json(res)
+                elif parsed.path == "/api/upload-async":
+                    plant_name = str(body.get("plant_name") or "P&ID Plant").strip()
+                    files = body.get("files", [])
+                    job = _start_upload_job(self._effective_work_root(), plant_name, files)
+                    self._send_json({"job": job})
                 elif parsed.path in ("/api/upload-dxf", "/api/upload"):
                     plant_name = str(body.get("plant_name") or "P&ID Plant").strip()
                     files = body.get("files", [])
@@ -1587,6 +1990,15 @@ def make_handler(work_root: Path):
                         return
                     shutil.rmtree(target)
                     self._send_json({"deleted": name})
+                elif parsed.path == "/api/clear-projects":
+                    active_root = self._effective_work_root()
+                    cleared = 0
+                    if active_root.exists():
+                        for item in list(active_root.iterdir()):
+                            if item.is_dir() and not item.name.startswith("_") and item.name != "users":
+                                shutil.rmtree(item, ignore_errors=True)
+                                cleared += 1
+                    self._send_json({"cleared": cleared})
                 elif parsed.path == "/api/assistant":
                     self._send_json(_run_assistant(self._effective_work_root(), body))
                 elif parsed.path == "/api/qa-verify":

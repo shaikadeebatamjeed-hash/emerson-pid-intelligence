@@ -127,6 +127,7 @@ class _PlacedItem:
     x: float
     y: float
     obj: Any
+    bbox_world: Optional[tuple[float, float, float, float]] = None
 
 
 @dataclass
@@ -141,6 +142,45 @@ class _PolyRun:
 
 def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def _dist_to_bbox(pt: tuple[float, float], bbox: Optional[tuple[float, float, float, float]], cx: float, cy: float) -> float:
+    if not bbox:
+        return _dist(pt, (cx, cy))
+    dx = max(bbox[0] - pt[0], 0.0, pt[0] - bbox[2])
+    dy = max(bbox[1] - pt[1], 0.0, pt[1] - bbox[3])
+    return math.hypot(dx, dy)
+
+
+def _insert_world_bbox(doc, ins) -> Optional[tuple[float, float, float, float]]:
+    """Compute world-space (min_x, min_y, max_x, max_y) of an INSERT block's geometry."""
+    try:
+        blk = doc.blocks.get(ins.dxf.name)
+        if blk is None:
+            return None
+        ix, iy = float(ins.dxf.insert.x), float(ins.dxf.insert.y)
+        sx = float(getattr(ins.dxf, "xscale", 1.0) or 1.0)
+        sy = float(getattr(ins.dxf, "yscale", 1.0) or 1.0)
+        ang = math.radians(float(getattr(ins.dxf, "rotation", 0.0) or 0.0))
+        ca, sa = math.cos(ang), math.sin(ang)
+        pts: list[tuple[float, float]] = []
+        for e in blk:
+            et = e.dxftype()
+            if et == "LINE":
+                pts.extend([(e.dxf.start.x, e.dxf.start.y), (e.dxf.end.x, e.dxf.end.y)])
+            elif et == "LWPOLYLINE":
+                pts.extend([(p[0], p[1]) for p in e.get_points("xy")])
+            elif et == "CIRCLE":
+                cx, cy, r = e.dxf.center.x, e.dxf.center.y, e.dxf.radius
+                pts.extend([(cx - r, cy - r), (cx + r, cy + r)])
+        if not pts:
+            return None
+        wpts = [(ix + (px * sx * ca - py * sy * sa), iy + (px * sx * sa + py * sy * ca)) for px, py in pts]
+        xs = [p[0] for p in wpts]
+        ys = [p[1] for p in wpts]
+        return (min(xs), min(ys), max(xs), max(ys))
+    except Exception:
+        return None
 
 
 def _point_to_segment_dist(
@@ -373,6 +413,7 @@ def extract_dxf_page(dxf_path: Path, page: int = 1) -> PageExtraction:
         isa = parse_isa_tag(norm) if norm else None
         hint_str = f"{bname} {layer}"
         bbox = _norm_bbox(x, y, min_x, min_y, span_x, span_y)
+        world_bbox = _insert_world_bbox(doc, ins)
 
         if any(h in hint_str.lower() for h in _OPC_HINTS):
             direction = "in" if "in" in hint_str.lower() and "out" not in hint_str.lower() else "out"
@@ -387,7 +428,7 @@ def extract_dxf_page(dxf_path: Path, page: int = 1) -> PageExtraction:
                 confidence=0.95,
             )
             opc_list.append(opc)
-            placed.append(_PlacedItem(id=item_id, kind_group="opc", x=x, y=y, obj=opc))
+            placed.append(_PlacedItem(id=item_id, kind_group="opc", x=x, y=y, obj=opc, bbox_world=world_bbox))
             continue
 
         comp_kind = _match_keyword(hint_str, _COMPONENT_KEYWORDS)
@@ -411,7 +452,7 @@ def extract_dxf_page(dxf_path: Path, page: int = 1) -> PageExtraction:
                 confidence=0.95,
             )
             component_list.append(comp)
-            placed.append(_PlacedItem(id=item_id, kind_group="component", x=x, y=y, obj=comp))
+            placed.append(_PlacedItem(id=item_id, kind_group="component", x=x, y=y, obj=comp, bbox_world=world_bbox))
         elif eq_kind and eq_kind in EQUIPMENT_KINDS and "inst" not in hint_str.lower():
             item_id = _unique_id(norm or f"EQ_{idx}", used_ids)
             eq = Equipment(
@@ -423,7 +464,7 @@ def extract_dxf_page(dxf_path: Path, page: int = 1) -> PageExtraction:
                 confidence=0.95,
             )
             equipment_list.append(eq)
-            placed.append(_PlacedItem(id=item_id, kind_group="equipment", x=x, y=y, obj=eq))
+            placed.append(_PlacedItem(id=item_id, kind_group="equipment", x=x, y=y, obj=eq, bbox_world=world_bbox))
         elif isa or "inst" in hint_str.lower():
             item_id = _unique_id(norm or f"INST_{idx}", used_ids)
             inst = Instrument(
@@ -436,7 +477,7 @@ def extract_dxf_page(dxf_path: Path, page: int = 1) -> PageExtraction:
                 confidence=0.95,
             )
             instrument_list.append(inst)
-            placed.append(_PlacedItem(id=item_id, kind_group="instrument", x=x, y=y, obj=inst))
+            placed.append(_PlacedItem(id=item_id, kind_group="instrument", x=x, y=y, obj=inst, bbox_world=world_bbox))
 
     # Promote unused ISA-tagged text labels (e.g., drawn without INSERT blocks) to instruments.
     for idx, lbl in enumerate(labels, start=1):
@@ -488,16 +529,60 @@ def extract_dxf_page(dxf_path: Path, page: int = 1) -> PageExtraction:
         for it in placed:
             if it.kind_group not in groups:
                 continue
-            d = _dist(pt, (it.x, it.y))
+            d = _dist_to_bbox(pt, it.bbox_world, it.x, it.y)
             if d < best_d:
                 best_d = d
                 best = it
         return best
 
+    # Precompute items near each process run so T-junctions can resolve to the nearest node on the intersected pipe.
+    run_items: list[list[tuple[float, _PlacedItem]]] = []
+    for run in process_runs:
+        on_run: list[tuple[float, _PlacedItem]] = []
+        for it in placed:
+            if it.kind_group not in ("equipment", "opc", "component", "instrument"):
+                continue
+            d = min(
+                _point_to_polyline_dist((it.x, it.y), run.points)[0],
+                _dist_to_bbox(run.points[0], it.bbox_world, it.x, it.y),
+                _dist_to_bbox(run.points[-1], it.bbox_world, it.x, it.y),
+            )
+            if d <= snap_tol * 2.5:
+                _, pos_t = _point_to_polyline_dist((it.x, it.y), run.points)
+                on_run.append((pos_t, it))
+        on_run.sort(key=lambda pair: pair[0])
+        run_items.append(on_run)
+
+    def _resolve_t_junction(pt: tuple[float, float], self_idx: int) -> Optional[_PlacedItem]:
+        best_it: Optional[_PlacedItem] = None
+        best_d = snap_tol * 3.0
+        for o_idx, other_run in enumerate(process_runs):
+            if o_idx == self_idx:
+                continue
+            d_pipe, _ = _point_to_polyline_dist(pt, other_run.points)
+            if d_pipe <= snap_tol * 2.5:
+                cands = [it for _, it in run_items[o_idx] if it.kind_group in ("equipment", "opc", "component")]
+                if cands:
+                    near = min(cands, key=lambda it: _dist_to_bbox(pt, it.bbox_world, it.x, it.y))
+                    if _dist_to_bbox(pt, near.bbox_world, near.x, near.y) < best_d * 4.0:
+                        best_it = near
+                        best_d = d_pipe
+        return best_it
+
     lines_out: list[Line] = []
+    run_to_line: list[tuple[_PolyRun, Line]] = []
+    seen_line_edges: set[tuple[str, str, tuple[str, ...]]] = set()
     for idx, run in enumerate(process_runs, start=1):
-        start_item = _nearest_item(run.points[0], ("equipment", "opc", "component"), snap_tol * 2.5)
-        end_item = _nearest_item(run.points[-1], ("equipment", "opc", "component"), snap_tol * 2.5)
+        start_item = (
+            _nearest_item(run.points[0], ("equipment", "opc", "component"), snap_tol * 3.0)
+            or _nearest_item(run.points[0], ("equipment",), snap_tol * 5.0)
+            or _resolve_t_junction(run.points[0], idx - 1)
+        )
+        end_item = (
+            _nearest_item(run.points[-1], ("equipment", "opc", "component"), snap_tol * 3.0)
+            or _nearest_item(run.points[-1], ("equipment",), snap_tol * 5.0)
+            or _resolve_t_junction(run.points[-1], idx - 1)
+        )
         if not start_item or not end_item or start_item.id == end_item.id:
             continue
 
@@ -508,26 +593,32 @@ def extract_dxf_page(dxf_path: Path, page: int = 1) -> PageExtraction:
             if it.kind_group not in ("component", "instrument"):
                 continue
             d, pos_t = _point_to_polyline_dist((it.x, it.y), run.points)
-            if d <= snap_tol * 1.5 and 0.02 < pos_t < 0.98:
+            if d <= snap_tol * 1.8 and 0.02 < pos_t < 0.98:
                 inline.append((pos_t, it))
         inline.sort(key=lambda pair: pair[0])
 
+        path_ids = [it.id for _, it in inline]
+        edge_key = (start_item.id, end_item.id, tuple(path_ids))
+        if edge_key in seen_line_edges:
+            continue
+        seen_line_edges.add(edge_key)
+
         line_id = _unique_id(f"L{idx}", used_ids)
-        lines_out.append(
-            Line(
-                id=line_id,
-                line_number=run.line_number,
-                from_=start_item.id,
-                to=end_item.id,
-                path=[it.id for _, it in inline],
-                flow_direction="shown",
-                confidence=0.9,
-            )
+        line_obj = Line(
+            id=line_id,
+            line_number=run.line_number,
+            from_=start_item.id,
+            to=end_item.id,
+            path=path_ids,
+            flow_direction="shown",
+            confidence=0.9,
         )
+        lines_out.append(line_obj)
+        run_to_line.append((run, line_obj))
         # Attach in-line instruments to this line if not already measuring something.
         for _, it in inline:
             if it.kind_group == "instrument" and it.obj.measures is None:
-                it.obj.measures = ProcessRef(item=it.id)
+                it.obj.measures = ProcessRef(line=line_id)
 
     # Attach any remaining unlocated instruments to nearest equipment or line.
     for it in placed:
@@ -538,22 +629,22 @@ def extract_dxf_page(dxf_path: Path, page: int = 1) -> PageExtraction:
             else:
                 best_line = None
                 best_d = label_tol
-                for r_idx, run in enumerate(process_runs):
-                    if r_idx >= len(lines_out):
-                        break
+                for run, line_obj in run_to_line:
                     d, _ = _point_to_polyline_dist((it.x, it.y), run.points)
                     if d < best_d:
                         best_d = d
-                        best_line = lines_out[r_idx]
+                        best_line = line_obj
                 if best_line is not None:
                     it.obj.measures = ProcessRef(line=best_line.id)
 
     signals_out: list[Signal] = []
+    seen_sigs: set[tuple[str, str]] = set()
     for run in signal_runs:
-        src = _nearest_item(run.points[0], ("instrument", "component", "equipment"), snap_tol * 2.5)
-        dst = _nearest_item(run.points[-1], ("instrument", "component", "equipment"), snap_tol * 2.5)
-        if not src or not dst or src.id == dst.id:
+        src = _nearest_item(run.points[0], ("instrument", "component", "equipment"), snap_tol * 3.5)
+        dst = _nearest_item(run.points[-1], ("instrument", "component", "equipment"), snap_tol * 3.5)
+        if not src or not dst or src.id == dst.id or (src.id, dst.id) in seen_sigs:
             continue
+        seen_sigs.add((src.id, dst.id))
         purpose = "control" if dst.kind_group == "component" else "measurement"
         signals_out.append(
             Signal(

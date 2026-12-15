@@ -125,6 +125,55 @@ def test_studio_end_to_end(tmp_path: Path):
         ires = json.loads(raw.decode("utf-8"))
         assert "Flow" in ires["answer"]
 
+        # Overlapping tile slicer & garbled-text detector in pdf_normalizer
+        import pdf_normalizer
+        from PIL import Image
+
+        tiles = pdf_normalizer.slice_image_tiles(Image.new("RGB", (1000, 800)), rows=2, cols=2, overlap=0.12)
+        assert len(tiles) == 4
+        assert tiles[0]["norm"][0] == 0.0 and tiles[-1]["norm"][2] == 1.0
+        assert pdf_normalizer._normalize_vlm_bbox([0.4, 300, 0.5, 400]) == [0.4, 0.3, 0.5, 0.4]
+        assert pdf_normalizer.is_garbled_text([{"text": "\ufffd\ufffd\x01\x02"} for _ in range(10)]) is True
+        assert pdf_normalizer.is_garbled_text([{"text": f"FT-10{i}"} for i in range(10)]) is False
+
+        # Normalize a raster PDF into JSON + overlapping PNG tiles
+        pdf_path = tmp_path / "scan.pdf"
+        Image.new("RGB", (400, 300), color="white").save(pdf_path, "PDF")
+        norm_pages = pdf_normalizer.normalize_pdf(pdf_path, out_dir=tmp_path / "norm", save_tiles=True)
+        assert len(norm_pages) == 1
+        assert len(norm_pages[0]["tiles"]) == 4
+        assert (tmp_path / "norm" / "page_01_normalized.json").exists()
+
+        # Async per-file / per-page queue
+        import base64
+        import time
+
+        dxf_b64 = base64.b64encode(studio.SAMPLE_DXF.read_bytes()).decode("ascii")
+        status, raw = _req(
+            port,
+            "POST",
+            "/api/upload-async",
+            {
+                "plant_name": "Async Batch",
+                "files": [
+                    {"name": "sheet1.dxf", "content_base64": dxf_b64},
+                    {"name": "sheet2.dxf", "content_base64": dxf_b64},
+                ],
+            },
+        )
+        assert status == 200
+        job = json.loads(raw.decode("utf-8"))["job"]
+        assert len(job["items"]) == 2
+        for _ in range(30):
+            status, jraw = _req(port, "GET", f"/api/jobs?id={job['id']}")
+            assert status == 200
+            j = json.loads(jraw.decode("utf-8"))["jobs"][0]
+            if j["status"] == "done":
+                break
+            time.sleep(0.2)
+        assert j["status"] == "done"
+        assert all(it["status"] == "done" for it in j["items"])
+
         # Edit graph + QA verify + Audit trail
         status, raw = _req(port, "POST", "/api/edit", {"project": "sample-plant", "action": "add_node", "id": "P-999", "type": "Equipment", "kind": "centrifugal_pump"})
         assert status == 200
