@@ -107,16 +107,47 @@ For larger projects, the graph can also be exported to Neo4j or to GraphML (for 
 
 The node and edge types are described in [`references/ontology.md`](skills/pid-to-kg/references/ontology.md). Equipment and instruments also carry the closest [DEXPI](https://dexpi.org) class in `dexpi_class`, unchanged from earlier versions.
 
+## P&ID Knowledge Studio (Web Workbench)
+
+In addition to the Claude skill CLI, this repository includes **P&ID Knowledge Studio** (`skills/pid-to-kg/scripts/studio.py`), an interactive web workbench for uploading, visualizing, editing, querying, and exporting P&ID knowledge graphs.
+
+### Launch Studio Locally
+
+```bash
+pip install -r skills/pid-to-kg/scripts/requirements.txt
+# Optional: set an API key for PDF VLM extraction & AI Assistant
+export GEMINI_API_KEY="your-gemini-api-key"   # PowerShell: $env:GEMINI_API_KEY="..."
+python skills/pid-to-kg/scripts/studio.py --port 8766
+```
+
+Open `http://127.0.0.1:8766` (Editorial Home Page) or `http://127.0.0.1:8766/studio` (Graph Workbench).
+
+### Key Studio Capabilities
+
+- **Zero-Token DXF Extraction (`pidkg/dxf.py`)**: Parses `INSERT` blocks, world-space bounding boxes, `LINE`/`LWPOLYLINE`/`POLYLINE` pipe & signal networks, and T-junctions directly into a Knowledge Graph.
+- **3-Tier Hybrid PDF Extraction (`pdf_normalizer.py` + `studio.py`)**:
+  - **Tier 1**: TrueType vector text + PDF annotations (`pypdfium2`).
+  - **Tier 2**: High-DPI overlapping tile slicing + OCR (`RapidOCR` / Windows OCR) for SHX stroked fonts or scanned drawings.
+  - **Tier 3**: Multi-scale VLM extraction (Macro Overview + High-DPI Zoomed Tiles + **Pass 3 Set-of-Mark Visual Connection Tracing**) combined with **deterministic PDF vector-path tracing** (`extract_pdf_vector_segments` + `trace_vector_connections`).
+- **Multi-Page Queue & Multi-Tab Workspace**: Dynamic per-page ingestion queue with live buffering, multi-tab plant inspection, newest-first project list, and `Clear All` / `Delete` management.
+- **Interactive Canvas & Edit Mode**: CAD-coordinate & hierarchical layouts, zoom-adaptive arrows, pan/zoom, layer visibility filters, and live **Edit Graph** mode (add/remove nodes & edges, reverse flow direction).
+- **Domain-Guarded AI Assistant & Queries**: Upstream/downstream tracing, LOTO isolation, HAZOP/criticality analysis, nearest instrument lookup, and read-only DuckDB SQL queries—grounded in the active graph and backed by Gemini / OpenAI / Ollama (with deterministic graph fallback).
+- **QA Verification, MOC Diff & Exports**: Warning verification tracking, revision comparison (`MOC Diff`), per-user SQLite auth, and exports to **CSV**, **DEXPI 2.0.1 XML**, **GraphML**, and **JSON**.
+
+For a full technical breakdown, architecture, API keys/models, upstream comparison, limitations, and improvement roadmap, see [PROJECT_REPORT.md](PROJECT_REPORT.md).
+
 ## Repository layout
 
 ```
 skills/pid-to-kg/
   SKILL.md                    workflow Claude follows
   references/                 extraction procedure, ISA-5.1 guide, symbol guide, ontology, JSON schemas
-  scripts/                    probe, render, hints, extract_dxf, build, query, export, eval, crop
+  scripts/                    studio.py, pdf_normalizer.py, probe, render, hints, extract_dxf, build, query, export, eval, crop
+  scripts/studio/             Web UI (home.html, index.html, login.html, signup.html)
   scripts/pidkg/              library: models, ISA parsing, DXF parser, builder, loops, QA, storage, summary
 docs/                         README diagram
-tests/                        pytest suite with a synthetic two-sheet plant and synthetic PDFs
+tests/                        pytest suite (DXF, PDF, Studio E2E, ISA, builder, QA, exports)
+PROJECT_REPORT.md             full project architecture, setup, upstream diff, limitations & roadmap
 ```
 
 ## Limitations

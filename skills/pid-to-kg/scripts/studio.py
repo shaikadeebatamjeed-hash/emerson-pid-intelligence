@@ -22,7 +22,7 @@ import shutil
 import sqlite3
 import sys
 import webbrowser
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import datetime as _dt
 from http import HTTPStatus
 from http.cookies import SimpleCookie
@@ -455,7 +455,6 @@ from pdf_normalizer import (  # noqa: E402
     slice_image_tiles as _slice_image_tiles,
     trace_vector_connections,
     vlm_extract_pid_multiscale as _vlm_extract_pid_multiscale,
-    vlm_extract_tile as _vlm_extract_tile,
     win_ocr_image as _win_ocr_image,
 )
 

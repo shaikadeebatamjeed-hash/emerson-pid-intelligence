@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 (Studio & Hybrid PDF/DXF Extensions)
+
+- **P&ID Knowledge Studio (`studio.py` + `studio/*.html`)**: Interactive web workbench with Editorial Home Page (`home.html`), multi-tab Graph Workbench (`index.html`), Dark/Light themes, per-user SQLite auth (`login.html`, `signup.html`), and Docker support (`Dockerfile`).
+- **3-Tier Unified PDF Pipeline (`pdf_normalizer.py`)**:
+  - Multi-CAD routing for TrueType text, PDF annotations, garbled MicroStation encodings, SHX stroked fonts, and raster scans.
+  - Multi-scale VLM extraction (Macro Overview + High-DPI Tiles + Pass 3 Set-of-Mark Visual Connection Tracing) with `gemini-2.5-flash` -> `gemini-2.0-flash` fallback, retry/backoff, and `3x3` dense-sheet tiling.
+  - Deterministic PDF vector-path segment extraction & T-junction tracing (`pypdfium2`) combined with VLM results.
+  - Per-page background ingestion queue with live progress.
+- **Enhanced DXF Extraction (`pidkg/dxf.py`)**: World-space `INSERT` block bounding-box snapping, T-junction resolution for branch pipes, and fixed inline instrument `MEASURES` references.
+- **Engineering Workbench Features**: Live Graph Edit Mode, MOC Diff between revisions, QA warning verification persistence, domain-guarded P&ID AI Assistant (Gemini / OpenAI / Ollama + deterministic graph fallback), and CSV / DEXPI XML / GraphML / JSON exports.
+
 ## 0.1.0 (unreleased)
 
 First release.
